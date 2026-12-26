@@ -1,4 +1,4 @@
-name: Publish Existing XR1710G and W1701K Artifacts
+name: Publish Existing XR1710G, W1700K and W1701K Artifacts
 
 run-name: Publish U-Boot run ${{ inputs.run_id }} as ${{ inputs.tag }}
 
@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       run_id:
-        description: Successful XR1710G and W1701K build on main
+        description: Successful XR1710G, W1700K and W1701K build on main
         required: true
         type: string
       tag:
@@ -76,7 +76,7 @@ jobs:
           test "$MAIN_ANCESTOR" = "$SOURCE_SHA"
           echo "commit=$SOURCE_SHA" >> "$GITHUB_OUTPUT"
 
-      - name: Download both model builds
+      - name: Download all three model builds
         uses: actions/download-artifact@v8
         with:
           pattern: uboot-*
@@ -85,7 +85,7 @@ jobs:
           repository: ${{ github.repository }}
           run-id: ${{ inputs.run_id }}
 
-      - name: Verify the two slots and publish one release
+      - name: Verify the three slots and publish one release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ inputs.tag }}
@@ -99,7 +99,7 @@ jobs:
             exit 1
           fi
           mkdir release-output
-          for board in xr1710g w1701k; do
+          for board in xr1710g w1700k w1701k; do
             (
               cd "build-output/uboot-$board"
               info="$board-build-info.txt"
@@ -109,6 +109,9 @@ jobs:
               [[ "$stamp" =~ ^[0-9]{8}-[0-9]{6}$ ]]
               slot="$board-chainloader-${stamp}-g${SOURCE_SHA:0:12}-slot.bin"
               test "$(sed -n 's/^Flash slot image: //p' "$info")" = "$slot"
+              version=$(sed -n 's/^U-Boot version: //p' "$info")
+              [[ "$version" == "${board^^}-"*"-g${SOURCE_SHA:0:12}" ]]
+              grep -aFq "U-Boot $version" "$slot"
               size=$(wc -c < "$slot")
               test "$size" -gt $((0x2104))
               test "$size" -lt $((0x100000))
@@ -125,21 +128,22 @@ jobs:
             )
           done
           cd release-output
-          sha256sum * > SHA256SUMS
+          sha256sum -- * > SHA256SUMS
 
           NOTES_FILE=$(mktemp)
           trap 'rm -f "$NOTES_FILE"' EXIT
           {
             # Backticks are literal Markdown in the release text.
             # shellcheck disable=SC2016
-            printf 'XR1710G and W1701K standard slots built from [`%s`](%s/%s/commit/%s) in [Actions run %s](%s/%s/actions/runs/%s).\n\n' \
+            printf 'XR1710G, W1700K and W1701K standard slots built from [`%s`](%s/%s/commit/%s) in [Actions run %s](%s/%s/actions/runs/%s).\n\n' \
               "${SOURCE_SHA:0:12}" "$GITHUB_SERVER_URL" "$GH_REPO" "$SOURCE_SHA" \
               "$RUN_ID" "$GITHUB_SERVER_URL" "$GH_REPO" "$RUN_ID"
             # shellcheck disable=SC2016
             printf 'Choose the slot for your device and an [installation method that accepts it](%s/%s/blob/%s/docs/recovery-web.md). Verify with `SHA256SUMS` and check [compatible slot formats](%s/%s/blob/%s/docs/build-compatibility-slots.md) for other uploaders.\n\n' \
               "$GITHUB_SERVER_URL" "$GH_REPO" "$RELEASE_TAG" "$GITHUB_SERVER_URL" "$GH_REPO" "$RELEASE_TAG"
+            printf '%s\n' 'W1700K uses its own slot and checks for a valid UBI header before automatic attach. Boot recovery requires matching firmware.'
             printf '%s\n' 'W1701K provides DHCP and web recovery on both Ethernet ports. Its slot includes EN8811H PHY firmware and ships with the Airoha license.'
-            printf '\n%s\n' 'For new installations, we recommend the matching [Full ImmortalWrt firmware](https://github.com/DictXiong/ImmortalWrt-for-Gemtek-brightspeed/releases). Existing compatible firmware may be used independently.'
+            printf '\n%s\n' 'For XR1710G and W1701K installations, we recommend the matching [Full ImmortalWrt firmware](https://github.com/DictXiong/ImmortalWrt-for-Gemtek-brightspeed/releases). Existing compatible firmware may be used independently.'
           } > "$NOTES_FILE"
 
           case "$RELEASE_TYPE" in
@@ -148,5 +152,5 @@ jobs:
             *) exit 1 ;;
           esac
           gh release create "$RELEASE_TAG" ./* \
-            --verify-tag --title "XR1710G and W1701K Secondary U-Boot $RELEASE_TAG" \
+            --verify-tag --title "XR1710G, W1700K and W1701K Secondary U-Boot $RELEASE_TAG" \
             --notes-file "$NOTES_FILE" "${FLAGS[@]}"

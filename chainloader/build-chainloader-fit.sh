@@ -6,11 +6,11 @@ UBOOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 PREFIX_SHIM="$SCRIPT_DIR/chainloader-prefix-shim.uImage"
 SHIM="$SCRIPT_DIR/chainloader-shim.bin"
-# The W1701K uses the XR1710G shim and memory layout. Its board DTB is
+# Both W170xK boards share the XR1710G shim. Each board DTB is
 # embedded inside the secondary U-Boot payload.
 BOARD="${5:-xr1710g}"
 WRAPPER="$BOARD"
-if [ "$BOARD" = w1701k ]; then
+if [[ "$BOARD" == w1700k || "$BOARD" == w1701k ]]; then
     WRAPPER=xr1710g
 fi
 DTB="$SCRIPT_DIR/$WRAPPER-chainloader-control.dtb"
@@ -52,6 +52,10 @@ EXPECTED_COMMIT="$(git -C "$UBOOT_DIR" rev-parse --short=12 HEAD 2>/dev/null || 
 # matches any board prefix (XR1710G-..., XG2010G-recovery-...) so both ports
 # are actually checked, instead of silently skipping the guard.
 PAYLOAD_VERSION="$(strings "$PAYLOAD" 2>/dev/null | sed -n 's/.*U-Boot \([^ ]*-g[0-9a-f][0-9a-f]*[^ ]*\).*/\1/p' | head -1 || true)"
+if [[ "$WRAPPER" == xr1710g && "$PAYLOAD_VERSION" != "${BOARD^^}-"* ]]; then
+  echo "Error: U-Boot version '$PAYLOAD_VERSION' does not match board '$BOARD'." >&2
+  exit 1
+fi
 if [ -n "$PAYLOAD_VERSION" ] && [ "$EXPECTED_COMMIT" != "unknown" ] &&
    [[ "$PAYLOAD_VERSION" != *"-g${EXPECTED_COMMIT}"* ]]; then
   echo "Error: payload version '$PAYLOAD_VERSION' does not match HEAD '$EXPECTED_COMMIT'. Rebuild U-Boot before packaging." >&2
@@ -78,6 +82,7 @@ ITS="$TMPDIR/$BOARD-chainloader.its"
 FIT="$TMPDIR/$BOARD-chainloader.itb"
 
 sed \
+  -e "s|__BOARD__|$BOARD|g" \
   -e "s|__DTB__|$DTB|g" \
   -e "s|__SHIM__|$SHIM|g" \
   -e "s|__PAYLOAD__|$PAYLOAD|g" \

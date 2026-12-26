@@ -104,6 +104,7 @@ static bool xr1710g_is_compatible(void)
 	       of_machine_is_compatible("econet,xr1710g-ubi") ||
 	       of_machine_is_compatible("gemtek,xr1710g") ||
 	       of_machine_is_compatible("gemtek,xr1710g-ubi") ||
+	       of_machine_is_compatible("gemtek,w1700k") ||
 	       of_machine_is_compatible("gemtek,w1701k");
 }
 
@@ -572,6 +573,51 @@ static int xr1710g_select_ubi(const char *part)
 	return selected ? 0 : ubi_part(part, NULL);
 }
 
+/*
+ * On a stock W1700K the new system partition starts inside the kernel.
+ * Attaching the old UBI further into that range can queue the intervening
+ * data for erasure, even if all the user wanted was the recovery page.
+ * Require a valid EC header in the fastmap scan window before auto-attach.
+ */
+static bool xr1710g_has_ubi_header(const char *part)
+{
+	struct ubi_ec_hdr ec;
+	struct mtd_info *mtd;
+	bool found = false;
+	loff_t off;
+	size_t len;
+	int i, ret;
+
+	mtd_probe_devices();
+	mtd = get_mtd_device_nm(part);
+	if (IS_ERR_OR_NULL(mtd))
+		return false;
+
+	for (i = 0; i < UBI_FM_MAX_START; i++) {
+		off = (loff_t)i * mtd->erasesize;
+		if (!mtd->erasesize || off + sizeof(ec) > mtd->size)
+			break;
+		ret = mtd_block_isbad(mtd, off);
+		if (ret < 0)
+			break;
+		if (ret)
+			continue;
+		ret = mtd_read(mtd, off, sizeof(ec), &len, (u8 *)&ec);
+		if ((ret && ret != -EUCLEAN) || len != sizeof(ec))
+			break;
+		if (be32_to_cpu(ec.magic) == UBI_EC_HDR_MAGIC &&
+		    ec.version == UBI_VERSION &&
+		    be32_to_cpu(ec.hdr_crc) ==
+		    crc32_le(UBI_CRC32_INIT, (const u8 *)&ec, UBI_EC_HDR_SIZE_CRC)) {
+			found = true;
+			break;
+		}
+	}
+
+	put_mtd_device(mtd);
+	return found;
+}
+
 const char *xr1710g_detect_ubi_part(void)
 {
 	int i, ret;
@@ -583,6 +629,12 @@ const char *xr1710g_detect_ubi_part(void)
 		return xr1710g_active_ubi_layout->part;
 
 	xr1710g_ubi_layout_probed = true;
+	if (IS_ENABLED(CONFIG_XR1710G_REQUIRE_UBI_HEADER) &&
+	    !xr1710g_has_ubi_header(XR1710G_UBI_PART)) {
+		puts("XR1710G: no verified UBI header at system start, skipping attach\n");
+		return XR1710G_UBI_PART;
+	}
+
 	for (i = 0; i < ARRAY_SIZE(xr1710g_ubi_layouts); i++) {
 		ret = xr1710g_select_ubi(xr1710g_ubi_layouts[i].part);
 		if (ret) {
@@ -886,7 +938,12 @@ int board_late_init(void)
 	 * Normalize only the known legacy recipes, preserve user commands.
 	 */
 	bootcmd = env_get("bootcmd");
-	if (!bootcmd || strstr(bootcmd, "flash ")) {
+	if (IS_ENABLED(CONFIG_XR1710G_REQUIRE_UBI_HEADER) &&
+	    !xr1710g_ubi_layout_available) {
+		/* Do not let autoboot retry a skipped or failed attach. */
+		if (env_set("bootcmd", "http_recovery"))
+			return -EIO;
+	} else if (!bootcmd || strstr(bootcmd, "flash ")) {
 		env_set("bootcmd", "run boot_ubi || http_recovery");
 		printf("XR1710G: normalized legacy bootcmd to direct UBI FIT\n");
 	}

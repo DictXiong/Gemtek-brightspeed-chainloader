@@ -6,6 +6,15 @@ config BOARD_XR1710G
 	bool "Gemtek XR1710G board support"
 	default y if DEFAULT_DEVICE_TREE="airoha/xr1710g"
 
+config XR1710G_REQUIRE_UBI_HEADER
+	bool "Check the start of system before automatic UBI attach"
+	depends on BOARD_XR1710G && MTD_UBI && HTTPD_RECOVERY
+	help
+	  For staged installation on stock-layout boards such as W1700K.
+	  The new system area overlaps the old kernel and a smaller UBI.
+	  Enter web recovery if the initial scan window has no valid UBI
+	  erase counter header. The firmware upload can still rebuild UBI.
+
 config BOARD_XG2010G
 	bool "Gemtek XG2010G board support"
 	default y if DEFAULT_DEVICE_TREE="airoha/xg2010g"

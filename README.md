@@ -1,4 +1,4 @@
-# XR1710G 与 W1701K 二级 U-Boot 和网页恢复
+# XR1710G、W1700K 与 W1701K 二级 U-Boot 和网页恢复
 
 **简体中文** · [English](README.en.md)
 
@@ -13,7 +13,8 @@
 
 | 机型 | 构建目标 | 安装资料 |
 | --- | --- | --- |
-| XR1710G / W1700K | `xr1710g` | [串口安装](docs/flashing-xr1710g.md) · [固件](https://github.com/DictXiong/ImmortalWrt-for-Gemtek-brightspeed) |
+| XR1710G | `xr1710g` | [串口安装](docs/flashing-xr1710g.md) · [固件](https://github.com/DictXiong/ImmortalWrt-for-Gemtek-brightspeed) |
+| W1700K | `w1700k` | [分阶段安装](docs/flashing-xr1710g.md#w1700k) · 默认检查系统区 UBI 头，配套 Full 固件另行发布 |
 | W1701K | `w1701k` | [串口安装](docs/flashing-xr1710g.md#w1701k) · [固件](https://github.com/DictXiong/ImmortalWrt-for-Gemtek-brightspeed) |
 
 ## 安装与升级
@@ -22,10 +23,10 @@
 | --- | --- |
 | 从原厂一级引导首次安装二级 U-Boot | 使用对应机型的串口指南，先备份，再写匹配的完整槽位。 |
 | 已能进入兼容的网页恢复 | 按[网页恢复指南](docs/recovery-web.md)使用 **uboot** 项升级槽位。第三方入口的格式要求见[兼容槽位](docs/build-compatibility-slots.md)。 |
-| OpenWrt 正常运行且 SSH 可用 | 可用[在线槽位升级指南](docs/ssh-flash-chainloader.md)，先确认分区名、布局和回读。 |
-| 更新 OpenWrt 固件 | 保留配置走正在运行的 OpenWrt；需要重建系统时使用网页的 **firmware** 项。两款机型的首次迁移见[固件操作指南](https://github.com/DictXiong/ImmortalWrt-for-Gemtek-brightspeed/blob/master/docs/xr1710g-ap-operations.md)。 |
+| OpenWrt 正常运行且 SSH 可用 | XR1710G 可用[在线槽位升级指南](docs/ssh-flash-chainloader.md)，先确认分区名、布局和回读。 |
+| 更新 OpenWrt 固件 | 保留配置走正在运行的 OpenWrt；需要重建系统时使用网页的 **firmware** 项。XR1710G 和 W1701K 的首次迁移见[固件操作指南](https://github.com/DictXiong/ImmortalWrt-for-Gemtek-brightspeed/blob/master/docs/xr1710g-ap-operations.md)。 |
 
-[本仓 Releases](https://github.com/DictXiong/Gemtek-brightspeed-chainloader/releases)同时提供 XR1710G 和 W1701K 槽位镜像及校验文件。根据机型和安装入口选择 `*-slot.bin`，并用 `SHA256SUMS` 核对下载。编译中间产物 `u-boot.bin`、`u-boot.img` 及裸 FIT 用于构建和封装。
+[本仓 Releases](https://github.com/DictXiong/Gemtek-brightspeed-chainloader/releases)同时提供 XR1710G、W1700K 和 W1701K 槽位镜像及校验文件。根据机型和安装入口选择 `*-slot.bin`，并用 `SHA256SUMS` 核对下载。编译中间产物 `u-boot.bin`、`u-boot.img` 及裸 FIT 用于构建和封装。
 
 推荐与同机型的 [ImmortalWrt 固件](https://github.com/DictXiong/ImmortalWrt-for-Gemtek-brightspeed)配套使用。已有兼容固件可以继续使用，两个项目均可独立升级。
 
@@ -34,7 +35,7 @@
 ## 日常维护与恢复
 
 - 用[网页恢复](docs/recovery-web.md)连接 `http://192.168.0.1/`，备份分区、刷写正确的目标或直接重启回正常引导。
-- 两种机型的配套固件支持[自动分级恢复](docs/xr1710g-boot-recovery.md)及一次性 `reboot-to-uboot`。OpenWrt failsafe 通过 SSH 接入 `192.168.1.1`。首次迁移和状态卷按固件指南准备。
+- 配套固件支持[自动分级恢复](docs/xr1710g-boot-recovery.md)及一次性 `reboot-to-uboot`。OpenWrt failsafe 通过 SSH 接入 `192.168.1.1`。首次迁移和状态卷按固件指南准备。
 - 看到网口链路但网页不通时，可尝试另一健康端口或给电脑设同网段静态地址。恢复服务提供 DHCP，请使用可信隔离网络。
 
 > [!WARNING]
@@ -42,10 +43,10 @@
 
 ## 构建
 
-安装 AArch64 交叉编译工具链和常用 U-Boot 构建依赖。[构建流程](.github/workflows/build.yml)列出依赖并生成两种机型的标准槽位。[手工发布流程](.github/workflows/publish-existing-artifact.yml)核对同一次 CI 构建的两个槽位再发布。
+安装 AArch64 交叉编译工具链和常用 U-Boot 构建依赖。[构建流程](.github/workflows/build.yml)列出依赖并生成三种机型的标准槽位。[手工发布流程](.github/workflows/publish-existing-artifact.yml)核对同一次 CI 构建的三个槽位再发布。
 
 ```sh
-target=xr1710g
+target=xr1710g  # xr1710g / w1700k / w1701k
 ./scripts/build.sh "$target"
 ./chainloader/build-chainloader-fit.sh "output/$target/u-boot.bin" out \
   "build/$target/tools/mkimage" "build/$target/tools/dumpimage" "$target"

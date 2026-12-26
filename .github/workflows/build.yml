@@ -1,4 +1,4 @@
-name: Build XR1710G and W1701K Secondary U-Boot
+name: Build XR1710G, W1700K and W1701K Secondary U-Boot
 
 on:
   push:
@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        board: [xr1710g, w1701k]
+        board: [xr1710g, w1700k, w1701k]
     env:
       BOARD: ${{ matrix.board }}
 
@@ -114,6 +114,7 @@ jobs:
               "build/$BOARD/tools/dumpimage" \
               "$BOARD"
           ls -la out/
+          ./scripts/check-gemtek-slot.sh "$BOARD" "build/$BOARD" "out/$BOARD-chainloader-slot.bin"
 
       - name: Get version info
         id: version

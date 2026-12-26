@@ -238,12 +238,14 @@ U_BOOT_CMD(xr1710g_boot_production, 1, 0, do_xr1710g_boot_production,
 
 static bool recovery_fdt_supported(const void *fdt)
 {
-	if (of_machine_is_compatible("gemtek,w1701k")) {
-		const char *compatible = fdt_stringlist_get(fdt, 0, "compatible",
-							   0, NULL);
+	const char *primary = fdt_stringlist_get(fdt, 0, "compatible", 0, NULL);
 
-		return compatible && !strcmp(compatible, "gemtek,w1701k-ubi");
-	}
+	if (!primary)
+		return false;
+	if (of_machine_is_compatible("gemtek,w1700k"))
+		return !strcmp(primary, "gemtek,w1700k-ubi");
+	if (of_machine_is_compatible("gemtek,w1701k"))
+		return !strcmp(primary, "gemtek,w1701k-ubi");
 
 	/* The WIRO conversion changes the DTB but keeps the FIT image ID. */
 	return !fdt_node_check_compatible(fdt, 0, "gemtek,xr1710g") &&

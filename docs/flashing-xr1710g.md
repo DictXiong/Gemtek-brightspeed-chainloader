@@ -7,7 +7,7 @@
 | | |
 |---|---|
 | 适用机型 / Boards | XR1710G / W1700K / W1701K |
-| 刷入文件 / File to flash | XR1710G / W1700K 用 `xr1710g-chainloader-*-slot.bin`，W1701K 用 `w1701k-chainloader-*-slot.bin` |
+| 刷入文件 / File to flash | `xr1710g-chainloader-*-slot.bin` / `w1700k-chainloader-*-slot.bin` / `w1701k-chainloader-*-slot.bin` |
 | 工件 / Artifacts | [本仓构建 / Fork builds](../.github/workflows/build.yml) · [XR1710G Releases](https://github.com/DictXiong/Gemtek-brightspeed-chainloader/releases) |
 | 参考项目 / Reference | [Gemtek-brightspeed-chainloader](https://github.com/naoki66/Gemtek-brightspeed-chainloader) |
 
@@ -18,6 +18,16 @@
 
 - 刷机过程不要断电、不要拔网线。Do not power off or disconnect during flashing.
 - 确认固件文件与机型匹配（XR1710G 与 XG2010G 镜像不通用）。The XR1710G and XG2010G images are not interchangeable.
+
+## W1700K
+
+选择 `w1700k` 目标和 `w1700k-chainloader-*-slot.bin`，使用 10G LAN 口。备份本机一级引导、`uenv`、`dsd` 及即将覆盖的原厂内核区。写入 6 MiB 处的二级槽会覆盖原厂内核开头 1 MiB。若一级已经从该槽启动，只更新二级即可，无需再次修改原厂环境。
+
+原厂有两个 64 MiB 系统镜像、原厂 `system` 起于 134 MiB 时，新的 439 MiB 系统区从 7 MiB 起，覆盖原厂系统。自动挂载 UBI 可能触发擦写。W1700K 默认启用 `CONFIG_XR1710G_REQUIRE_UBI_HEADER`，自动挂载前检查前 64 个物理擦除块内的 UBI 擦除计数头，校验魔数、版本与 CRC。未找到有效头时直接进入网页恢复，`unformatted` 仍可能有原厂数据。一个有效头也无法证明整个 UBI 完整。网页提交 **firmware** 仍会擦除并重建系统区。仅更新二级时选择 **uboot**。
+
+Use the `w1700k` slot and the 10G LAN port. Back up the original bootloader, environment, DSD and kernel area first. The 1 MiB slot replaces the beginning of the stock kernel. Leave the vendor environment alone if the device already boots the slot.
+
+On the dual 64 MiB stock layout, the new 439 MiB system partition starts at 7 MiB, well before the stock UBI at 134 MiB. Automatic attach can write to NAND. W1700K checks the first 64 eraseblocks for a valid EC header before attaching. Without one, it opens web recovery. The page may report `unformatted` while stock data is still present. A valid header does not establish UBI integrity. **firmware** rebuilds the system area. Use **uboot** for a slot update.
 
 ## W1701K
 
@@ -40,11 +50,11 @@ Build the [`w1701k` target](../README.en.md#build). Use the right-hand yellow Et
 
 > 槽位文件名包含版本号和构建时间，例如
 > `xr1710g-chainloader-20261016-040544-gc1a49ffc4d63-slot.bin`。下文命令为简洁一律写作
-> `xr1710g-chainloader-slot.bin`。请在执行命令时使用实际的文件名，W1701K 用 `w1701k-chainloader-*-slot.bin`。
+> `xr1710g-chainloader-slot.bin`。请在执行命令时使用实际的文件名，W1700K 和 W1701K 请替换为对应机型文件。
 > *The slot filename carries the version and build time,
 > e.g. `xr1710g-chainloader-20261016-040544-gc1a49ffc4d63-slot.bin`. The commands below
 > use the short `xr1710g-chainloader-slot.bin` for brevity. Substitute the actual filename,
-> using `w1701k-chainloader-*-slot.bin` for the W1701K.*
+> using the matching W1700K or W1701K slot for those boards.*
 
 ## 2. TTL 连接 / TTL connection
 
@@ -150,7 +160,7 @@ reset
 
 | 文件 / File | 用途 / Purpose |
 |---|---|
-| `xr1710g-chainloader-<版本>-slot.bin` / `w1701k-chainloader-<版本>-slot.bin` | 通过 HTTP Recovery 的 `uboot` 目标写入对应机型的 chainloader 分区（偏移 0x600000，1 MiB）。Use the HTTP Recovery `uboot` target to write the slot file for your board. |
+| `xr1710g-chainloader-<版本>-slot.bin` / `w1700k-chainloader-<版本>-slot.bin` / `w1701k-chainloader-<版本>-slot.bin` | 通过 HTTP Recovery 的 `uboot` 目标写入对应机型的 chainloader 分区（偏移 0x600000，1 MiB）。Use the HTTP Recovery `uboot` target to write the slot file for your board. |
 
 > 构建过程只产出这一个文件。**不再提供** `.itb`：裸 FIT 不能通过 HTTP Recovery 上传，
 > 没有理由发布一个不该被使用的文件。

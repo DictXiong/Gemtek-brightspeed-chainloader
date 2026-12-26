@@ -1,4 +1,4 @@
-# XR1710G and W1701K second-stage U-Boot and web recovery
+# XR1710G, W1700K and W1701K second-stage U-Boot and web recovery
 
 **English** · [简体中文](README.md)
 
@@ -13,7 +13,8 @@ This fork maintains U-Boot 2026.07 second-stage boot and web recovery for the Ge
 
 | Model | Build target | Installation resources |
 | --- | --- | --- |
-| XR1710G / W1700K | `xr1710g` | [Serial installation](docs/flashing-xr1710g.md) · [Firmware](https://github.com/DictXiong/ImmortalWrt-for-Gemtek-brightspeed/blob/master/README.en.md) |
+| XR1710G | `xr1710g` | [Serial installation](docs/flashing-xr1710g.md) · [Firmware](https://github.com/DictXiong/ImmortalWrt-for-Gemtek-brightspeed/blob/master/README.en.md) |
+| W1700K | `w1700k` | [Staged installation](docs/flashing-xr1710g.md#w1700k) · Checks for a system UBI header before attach. Matching Full firmware ships separately. |
 | W1701K | `w1701k` | [Serial installation](docs/flashing-xr1710g.md#w1701k) · [Firmware](https://github.com/DictXiong/ImmortalWrt-for-Gemtek-brightspeed/blob/master/README.en.md) |
 
 ## Installation and upgrades
@@ -22,10 +23,10 @@ This fork maintains U-Boot 2026.07 second-stage boot and web recovery for the Ge
 | --- | --- |
 | Stock first-stage bootloader | Use the model's serial guide. Back up the device and use the matching complete slot image. |
 | Compatible web recovery already works | Follow the [web recovery guide](docs/recovery-web.md) and use the **uboot** target. See [compatibility slots](docs/build-compatibility-slots.md) for other upload formats. |
-| OpenWrt runs and SSH works | The [online slot update guide](docs/ssh-flash-chainloader.md) covers partition identification, layout and readback. |
-| Updating OpenWrt firmware | Use the running OpenWrt installation to keep settings. Use the web **firmware** target when rebuilding the system. See the [firmware operation guide](https://github.com/DictXiong/ImmortalWrt-for-Gemtek-brightspeed/blob/master/docs/xr1710g-ap-operations.en.md) for first migration on either model. |
+| OpenWrt runs and SSH works | For XR1710G, the [online slot update guide](docs/ssh-flash-chainloader.md) covers partition identification, layout and readback. |
+| Updating OpenWrt firmware | Use the running OpenWrt installation to keep settings. Use the web **firmware** target when rebuilding the system. See the [firmware operation guide](https://github.com/DictXiong/ImmortalWrt-for-Gemtek-brightspeed/blob/master/docs/xr1710g-ap-operations.en.md) for first migration on XR1710G and W1701K. |
 
-[This fork's releases](https://github.com/DictXiong/Gemtek-brightspeed-chainloader/releases) include XR1710G and W1701K slot images and checksums. Choose the `*-slot.bin` that matches the device and installation method, and verify it with `SHA256SUMS`. The raw U-Boot binaries and bare FIT are packaging inputs.
+[This fork's releases](https://github.com/DictXiong/Gemtek-brightspeed-chainloader/releases) include XR1710G, W1700K and W1701K slot images and checksums. Choose the `*-slot.bin` that matches the device and installation method, and verify it with `SHA256SUMS`. The raw U-Boot binaries and bare FIT are packaging inputs.
 
 We recommend pairing the slot with the matching [ImmortalWrt firmware](https://github.com/DictXiong/ImmortalWrt-for-Gemtek-brightspeed/blob/master/README.en.md). Existing compatible firmware can still be used, and both projects can be upgraded independently.
 
@@ -34,7 +35,7 @@ We recommend pairing the slot with the matching [ImmortalWrt firmware](https://g
 ## Operation and recovery
 
 - Use [web recovery](docs/recovery-web.md) at `http://192.168.0.1/` to back up partitions, flash the appropriate target, or reboot back to normal boot.
-- Matching firmware on either model supports [automatic boot recovery](docs/xr1710g-boot-recovery.en.md) and the one-shot `reboot-to-uboot` command. OpenWrt failsafe provides SSH at `192.168.1.1`. Follow the firmware guide to prepare the state volume on first migration.
+- Matching firmware supports [automatic boot recovery](docs/xr1710g-boot-recovery.en.md) and the one-shot `reboot-to-uboot` command. OpenWrt failsafe provides SSH at `192.168.1.1`. Follow the firmware guide to prepare the state volume on first migration.
 - If a port shows link but the page is unreachable, try a working port or a client address on the same subnet. Use a trusted isolated segment for the recovery DHCP server.
 
 > [!WARNING]
@@ -42,10 +43,10 @@ We recommend pairing the slot with the matching [ImmortalWrt firmware](https://g
 
 ## Build
 
-Install an AArch64 cross-compiler and U-Boot build dependencies. The [build workflow](.github/workflows/build.yml) lists the dependencies and produces the standard slots for both devices. The [manual publication workflow](.github/workflows/publish-existing-artifact.yml) verifies both slots from one CI run before publication.
+Install an AArch64 cross-compiler and U-Boot build dependencies. The [build workflow](.github/workflows/build.yml) lists the dependencies and produces the standard slots for all three devices. The [manual publication workflow](.github/workflows/publish-existing-artifact.yml) verifies all three slots from one CI run before publication.
 
 ```sh
-target=xr1710g
+target=xr1710g  # xr1710g / w1700k / w1701k
 ./scripts/build.sh "$target"
 ./chainloader/build-chainloader-fit.sh "output/$target/u-boot.bin" out \
   "build/$target/tools/mkimage" "build/$target/tools/dumpimage" "$target"

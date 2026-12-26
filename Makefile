@@ -2236,8 +2236,14 @@ endif
 #
 # UBOOT_SETLOCALVERSION_FLAGS carries --no-dirty by default: see the
 # explanation next to UBOOTVERSION above.
+image_version = $(UBOOTVERSION)
+ifeq ($(CONFIG_DEFAULT_DEVICE_TREE),"airoha/w1700k")
+image_version = W1700K
+else ifeq ($(CONFIG_DEFAULT_DEVICE_TREE),"airoha/w1701k")
+image_version = W1701K
+endif
 define filechk_uboot.release
-	KERNELVERSION=$(if $(filter "airoha/w1701k",$(CONFIG_DEFAULT_DEVICE_TREE)),W1701K,$(UBOOTVERSION)) \
+	KERNELVERSION=$(image_version) \
 	LOCALVERSION="-$(shell date +%Y-%-m-%-d)" $(CONFIG_SHELL) $(srctree)/scripts/setlocalversion $(UBOOT_SETLOCALVERSION_FLAGS) $(srctree)
 endef
 

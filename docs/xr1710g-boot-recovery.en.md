@@ -1,8 +1,8 @@
-# XR1710G automatic boot recovery
+# XR1710G, W1700K and W1701K automatic boot recovery
 
 [简体中文](xr1710g-boot-recovery.md) · [Web recovery](recovery-web.md)
 
-The matching second-stage U-Boot and Full AP firmware for XR1710G Legacy and W1701K UBI 2.0 track boot progress in a dedicated UBI state volume. A reset before boot readiness can move the device to the next recovery stage.
+The second-stage U-Boot and a matching recovery-enabled Full image track boot progress in a dedicated UBI state volume. A reset before boot readiness can move the device to the next recovery stage.
 
 ## Recovery stages
 
@@ -28,14 +28,14 @@ The command requires a one-shot capability in the current handoff and a writable
 
 | Combination | Behavior |
 | --- | --- |
-| New second-stage U-Boot + matching original Full AP FIT + writable state volume | Enables automatic recovery and the one-shot request. |
+| New second-stage U-Boot + matching original Full FIT + writable state volume | Enables automatic recovery and the one-shot request. |
 | New U-Boot + a previously compatible unmarked firmware | Boots normally. Available hardware recovery entry still applies. |
-| Old U-Boot + a compatible recovery-enabled Full AP FIT | Boots normally without the matching runtime handoff. |
+| Old U-Boot + a compatible recovery-enabled Full FIT | Boots normally without the matching runtime handoff. |
 | Compatible pair with unavailable state storage | Boots normally without automatic recovery or one-shot requests. |
 
-The native production path reads `config-1` from the `fit` volume of the `system` partition. Linux calls that UBI partition `ubi`. The protocol requires this production path and a matching Full AP FIT. The XR1710G uses its Legacy device tree and the W1701K uses `gemtek,w1701k-ubi`.
+The native production path reads `config-1` from the `fit` volume of the `system` partition. Linux calls that UBI partition `ubi`. The protocol requires this production path and a matching Full FIT. The XR1710G uses its Legacy device tree. W1700K and W1701K require `gemtek,w1700k-ubi` and `gemtek,w1701k-ubi` respectively. Linux handoff, READY and fallback on W1700K need separate testing with matching firmware.
 
-`xr_boot_state` is a one-LEB dynamic UBI volume. The loader can create it when a free LEB is available. A web rebuild with a correctly marked AP FIT reserves it before allocating `rootfs_data`. To keep settings when migrating from an older upgrader, follow the [firmware upgrade guide](https://github.com/DictXiong/ImmortalWrt-for-Gemtek-brightspeed/blob/master/docs/xr1710g-ap-operations.en.md#keep-settings-during-an-upgrade).
+`xr_boot_state` is a one-LEB dynamic UBI volume. The loader can create it when a free LEB is available. A web rebuild with a correctly marked Full FIT reserves it before allocating `rootfs_data`. To keep settings when migrating from an older upgrader, follow the [firmware upgrade guide](https://github.com/DictXiong/ImmortalWrt-for-Gemtek-brightspeed/blob/master/docs/xr1710g-ap-operations.en.md#keep-settings-during-an-upgrade).
 
 ## Ethernet and failure boundaries
 
@@ -47,4 +47,4 @@ Automatic escalation, one-shot entry and normal return have been exercised on an
 
 - The selected FIT `config-1` has `dictxiong,boot-recovery-protocol = <1>` and a 64-character lowercase hex `dictxiong,boot-recovery-image`. U-Boot records the attempt, sets up the watchdog, and passes the image ID, nonzero sequence and mode to Linux in `/chosen`.
 - The first 48 bytes of `xr_boot_state` LEB 0 contain `XRR1`, version, mode, normal attempt count, status, a big-endian 32-bit sequence, the raw 32-byte image ID and IEEE CRC32 over the first 44 bytes. UBI atomic LEB replacement preserves record consistency. A reserved mode and status combination carries the one-shot request until consumption.
-- The hardware handoff timeout is 24 seconds on the XR1710G and 28 seconds on the W1701K. Linux may feed it for up to 30 seconds while waiting for userspace to open it. READY must identify the current image, sequence and mode. If NAND is confirmed but the temporary notification is lost, userspace verifies the record asynchronously at the deadline and resumes feeding only for the current READY.
+- The hardware handoff timeout is 24 seconds on XR1710G and W1700K and 28 seconds on the W1701K. Linux may feed it for up to 30 seconds while waiting for userspace to open it. READY must identify the current image, sequence and mode. If NAND is confirmed but the temporary notification is lost, userspace verifies the record asynchronously at the deadline and resumes feeding only for the current READY.

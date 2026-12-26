@@ -46,6 +46,7 @@
 #include <xr1710g_version.h>
 #endif
 #ifdef CONFIG_BOARD_XR1710G
+#include <linux/libfdt.h>
 #include <xr1710g_boot_recovery.h>
 #endif
 #include <timestamp.h>
@@ -81,7 +82,7 @@ const char *xg2010g_detect_ubi_part(void);
 #else
 #define BOARD_RELEASE_VERSION        XR1710G_RELEASE_VERSION
 #define BOARD_RELEASE_CREDIT         XR1710G_RELEASE_CREDIT
-#define BOARD_FLASH_SLOT_NAME        "xr1710g-chainloader-*-slot.bin"
+#define BOARD_FLASH_SLOT_NAME        CONFIG_DEFAULT_FDT_FILE "-chainloader-*-slot.bin"
 int xr1710g_sync_factory(void);
 int xr1710g_sync_factory_part(const char *part);
 const char *xr1710g_detect_ubi_version(void);
@@ -1991,7 +1992,7 @@ static int recovery_parse_ubi_layout(const char *uri)
 	return -EINVAL;
 }
 
-static int recovery_select_ubi(const char *part)
+static int recovery_attach_ubi(const char *part, bool after_erase)
 {
 	struct ubi_device *ubi;
 	bool selected = false;
@@ -2008,6 +2009,10 @@ static int recovery_select_ubi(const char *part)
 	if (selected)
 		return 0;
 
+	/* Upload size checks must not attach the overlapping stock layout. */
+	if (IS_ENABLED(CONFIG_XR1710G_REQUIRE_UBI_HEADER) && !after_erase)
+		return -ENODEV;
+
 	if (recovery_ubi_attach_error)
 		return recovery_ubi_attach_error;
 
@@ -2016,6 +2021,11 @@ static int recovery_select_ubi(const char *part)
 		recovery_ubi_attach_error = ret;
 
 	return ret;
+}
+
+static int recovery_select_ubi(const char *part)
+{
+	return recovery_attach_ubi(part, false);
 }
 
 static int recovery_try_ubi_target(enum upload_target tgt,
@@ -2278,6 +2288,22 @@ static int recovery_validate_uboot_slot_image(const void *image, size_t size)
 		return -EINVAL;
 	}
 
+#ifdef CONFIG_BOARD_XR1710G
+	/* Older compatible wrappers have no slot-board property. */
+	const void *fit = p + RECOVERY_UBOOT_SLOT_FIT_OFFSET;
+	const char *board;
+	int len;
+
+	if (fdt_check_full(fit, size - RECOVERY_UBOOT_SLOT_FIT_OFFSET))
+		return -EINVAL;
+	board = fdt_getprop(fit, 0, "dictxiong,slot-board", &len);
+	if (len != -FDT_ERR_NOTFOUND &&
+	    (!board || len != sizeof(CONFIG_DEFAULT_FDT_FILE) ||
+	     memcmp(board, CONFIG_DEFAULT_FDT_FILE, len))) {
+		printf("Wrong board for %s\n", BOARD_FLASH_SLOT_NAME);
+		return -EINVAL;
+	}
+#endif
 	return 0;
 }
 
@@ -2727,7 +2753,7 @@ static int recovery_prepare_ubi_target(struct recovery_target *target,
 		return ret;
 
 	recovery_ubi_attach_error = 0;
-	ret = recovery_select_ubi(target->ubi_part);
+	ret = recovery_attach_ubi(target->ubi_part, true);
 	if (ret)
 		return ret;
 

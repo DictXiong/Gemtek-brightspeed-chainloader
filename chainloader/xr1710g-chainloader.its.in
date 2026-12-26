@@ -1,7 +1,8 @@
 /dts-v1/;
 
 / {
-	description = "XR1710G chainloader FIT";
+	description = "__BOARD__ chainloader FIT";
+	dictxiong,slot-board = "__BOARD__";
 	#address-cells = <1>;
 
 	images {
@@ -52,7 +53,7 @@
 	configurations {
 		default = "config@1";
 		config@1 {
-			description = "XR1710G chainloader";
+			description = "__BOARD__ chainloader";
 			kernel = "kernel@1";
 			fdt = "fdt@1";
 			loadables = "uboot@1";

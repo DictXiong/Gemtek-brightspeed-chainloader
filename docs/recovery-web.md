@@ -11,6 +11,8 @@
 
 网页重建系统 UBI 会清除旧配置和 overlay 数据。保留设置请优先走正在运行的 OpenWrt 自带升级，并按固件指南检查迁移状态。恢复服务可发 DHCP，且页面可写入设备，请保持网络隔离。
 
+新标准槽位带有 `dictxiong,slot-board`。更新后的 **uboot** 入口在擦写前检查机型。旧槽位可能不带标记，旧恢复页也可能只检查格式。请始终核对标签、文件名和校验值。W1700K 使用 [W1700K 专用槽位](flashing-xr1710g.md#w1700k)。
+
 ### 只读备份
 
 在页面的备份区选择具体 MTD 分区或 UBI 卷。请将备份和校验值存到设备之外，保留机型、版本和布局信息。备份可能含设备标识、校准数据和配置。恢复备份前，应根据机型和分区分别确认写回方式。
@@ -23,6 +25,8 @@
 4. Let a write finish. To exit without uploading, select **Reboot to System**. If the page starts an automatic reboot after flashing, wait for the system to return.
 
 A web UBI rebuild erases the old configuration and overlay. Use the running OpenWrt upgrader to preserve settings and check migration status in the firmware guide. The recovery page can write to the device and can provide DHCP, so keep the recovery network isolated.
+
+The updated **uboot** endpoint checks the `dictxiong,slot-board` property on new standard slots before erasing. Legacy packages may lack this property and older recovery pages may only check the format. Always verify the device, filename and checksum. See [W1700K installation](flashing-xr1710g.md#w1700k).
 
 ### Read-only backups
 
