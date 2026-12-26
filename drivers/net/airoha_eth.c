@@ -4322,38 +4322,61 @@ static int airoha_rtl8261_full_patch_one(struct airoha_eth *eth, int phy_addr)
 }
 
 /*
- * Match the W1700K Linux RTL8261 hardware LED triggers. LED2 (yellow)
- * indicates 10/100 Mbps, LED3 (green) indicates 1/2.5/5 Gbps and activity.
- * Both light at 10 Gbps. Leave LED0, LED1 and the SerDes setup alone.
+ * RTL8261N/BE (0x001ccaf3) has six parallel LED outputs in VEND1.
+ * These are not the RTL8261CE VEND2 LCR registers. Use link/activity
+ * indication regardless of which outputs reach the jack on each revision.
+ * Register layout: hurrian/openwrt-w1700k, 274fa5f99f02 (RTL826x LEDs).
  */
-static int airoha_w1700k_phy_leds(struct airoha_eth *eth, int phy_addr)
-{
-	const u16 leds = BIT(2) | BIT(3);
-	const u16 speeds = GENMASK(2, 0) | GENMASK(6, 4);
-	const u16 lcr6 = 0xd040, lcr7 = 0xd044;
-	const struct {
-		u16 reg, mask, value;
-	} settings[] = {
-		{ 0xd036, speeds, BIT(0) | BIT(1) | BIT(4) },
-		{ 0xd038, speeds, BIT(2) | BIT(4) | BIT(5) | BIT(6) },
-		{ lcr6, leds, BIT(3) },
-		/* Enable both outputs, active high. */
-		{ lcr7, leds | (leds << 4), leds << 4 },
-	};
-	int i, ret;
+#define RTL826X_LED_SPEED(n)	(21 + 2 * (n))
+#define RTL826X_LED_CTRL(n)	(22 + 2 * (n))
+#define RTL826X_LED_LINK	(BIT(8) | BIT(7) | BIT(6) | BIT(4) | BIT(2) | BIT(0))
+#define RTL826X_LED_FLAGS	(BIT(9) | BIT(3) | BIT(2)) /* link, TX and RX */
 
-	for (i = 0; i < ARRAY_SIZE(settings); i++) {
-		ret = airoha_mdio_c45_read_non_ff(eth, phy_addr, RTL8261_MMD_VEND2,
-						  settings[i].reg);
-		if (ret < 0)
+static int w1700k_led_rc[2] = { -ENODEV, -ENODEV };
+
+static int airoha_w1700k_led_set(struct airoha_eth *eth, int phy, u16 reg, u16 bits)
+{
+	int val, ret;
+
+	val = airoha_mdio_c45_read_non_ff(eth, phy, RTL8261_MMD_VEND1, reg);
+	if (val < 0)
+		return val;
+	if ((val & bits) == bits)
+		return 0;
+
+	ret = airoha_mdio_c45_write(eth, phy, RTL8261_MMD_VEND1, reg, val | bits);
+	if (ret)
+		return ret;
+	val = airoha_mdio_c45_read_non_ff(eth, phy, RTL8261_MMD_VEND1, reg);
+	if (val < 0)
+		return val;
+
+	return (val & bits) == bits ? 0 : -EIO;
+}
+
+static int airoha_w1700k_phy_leds(struct airoha_eth *eth, int phy)
+{
+	int id1, id2, i, ret;
+
+	/* Use the package ID if this PHY does not report a PMA device ID. */
+	id1 = airoha_mdio_c45_read(eth, phy, MDIO_MMD_PMAPMD, MDIO_DEVID1);
+	id2 = airoha_mdio_c45_read(eth, phy, MDIO_MMD_PMAPMD, MDIO_DEVID2);
+	if (id1 == 0xffff && id2 == 0xffff) {
+		id1 = airoha_mdio_c45_read(eth, phy, MDIO_MMD_PMAPMD, MDIO_PKGID1);
+		id2 = airoha_mdio_c45_read(eth, phy, MDIO_MMD_PMAPMD, MDIO_PKGID2);
+	}
+	if (id1 != 0x001c || id2 != RTL8261_PHY_ID2_EXPECT ||
+	    airoha_mdio_c45_read_non_ff(eth, phy, RTL8261_MMD_VEND1, 0x103) != 0x8261)
+		return -ENODEV;
+
+	for (i = 0; i < 6; i++) {
+		ret = airoha_w1700k_led_set(eth, phy, RTL826X_LED_SPEED(i), RTL826X_LED_LINK);
+		if (ret)
 			return ret;
-		ret = airoha_mdio_c45_write(eth, phy_addr, RTL8261_MMD_VEND2,
-					    settings[i].reg,
-					    (ret & ~settings[i].mask) | settings[i].value);
+		ret = airoha_w1700k_led_set(eth, phy, RTL826X_LED_CTRL(i), RTL826X_LED_FLAGS);
 		if (ret)
 			return ret;
 	}
-
 	return 0;
 }
 
@@ -4374,6 +4397,7 @@ static void airoha_rtl8261_init_one(struct airoha_eth *eth, int phy_addr)
 	eth->rtl8261_init_mask |= bit;
 	if (of_machine_is_compatible("gemtek,w1700k")) {
 		ret = airoha_w1700k_phy_leds(eth, phy_addr);
+		w1700k_led_rc[phy_addr == RTL8261_PHY8_ADDR] = ret;
 		if (ret)
 			printf("rtl8261: phy%d LED setup failed: %d\n", phy_addr, ret);
 	}
@@ -6132,6 +6156,16 @@ int airoha_recovery_xpon_json(char *buf, size_t size)
 			wan_xpon.rc[1], wan_xpon.rc[2], wan_xpon.rc[3]);
 	if (len < 0 || (size_t)len >= size)
 		return len;
+	if (of_machine_is_compatible("gemtek,w1700k")) {
+		int n = snprintf(buf + len, size - len, ",\"phy_led_rc\":[%d,%d]",
+				 w1700k_led_rc[0], w1700k_led_rc[1]);
+
+		if (n < 0)
+			return n;
+		len += n;
+		if ((size_t)len >= size)
+			return len;
+	}
 	if (!wan_impedance.sampled)
 		return len + snprintf(buf + len, size - len, ",\"wan_impedance\":null");
 	return len + snprintf(buf + len, size - len,

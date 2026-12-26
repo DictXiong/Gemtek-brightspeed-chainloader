@@ -13,7 +13,7 @@
 
 新标准槽位带有 `dictxiong,slot-board`。更新后的 **uboot** 入口在擦写前检查机型。旧槽位可能不带标记，旧恢复页也可能只检查格式。请始终核对标签、文件名和校验值。W1700K 使用 [W1700K 专用槽位](flashing-xr1710g.md#w1700k)。
 
-W1700K 的机身状态灯表示恢复模式。两个 10G 口使用 RTL8261 的黄灯和绿灯，LAN3 和 LAN4 使用独立 GPIO。请以对端协商结果和恢复页实际响应确认连通性。
+W1700K 的机身状态灯表示恢复模式。RTL8261N 版本的两个 10G 口使用 PHY 硬件指示链路与活动，LAN3 和 LAN4 使用独立 GPIO。`/about` 的 `phy_led_rc` 依次记录 PHY5、PHY8 的指示灯配置结果。0 表示已确认寄存器设置，实际灯色取决于接线。请以对端协商结果和恢复页实际响应确认连通性。
 
 ### 只读备份
 
@@ -30,7 +30,7 @@ A web UBI rebuild erases the old configuration and overlay. Use the running Open
 
 The updated **uboot** endpoint checks the `dictxiong,slot-board` property on new standard slots before erasing. Legacy packages may lack this property and older recovery pages may only check the format. Always verify the device, filename and checksum. See [W1700K installation](flashing-xr1710g.md#w1700k).
 
-The W1700K status lights indicate recovery mode. Its two 10G ports use RTL8261 LEDs, while LAN3 and LAN4 use separate GPIOs. Check the peer link and HTTP response to confirm connectivity.
+The W1700K status lights indicate recovery mode. On RTL8261N models, the PHY drives link and activity LEDs on both 10G ports. LAN3 and LAN4 use separate GPIOs. The `phy_led_rc` values in `/about` report setup for PHY5 and PHY8 in that order. Zero confirms the register settings. LED colors depend on board wiring. Check the peer link and HTTP response to confirm connectivity.
 
 ### Read-only backups
 
