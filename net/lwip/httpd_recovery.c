@@ -329,6 +329,9 @@ struct recovery_target {
 };
 
 struct recovery_led_ctrl {
+	u8 green[RECOVERY_LED_PORTS];
+	u8 yellow[RECOVERY_LED_PORTS];
+	bool configured;
 	struct udevice *mdio_dev;
 	ulong last_poll;
 	ulong last_phy_poll;
@@ -486,12 +489,12 @@ static void recovery_led_stop(struct recovery_led_ctrl *ctrl)
 {
 	int i;
 
-	if (!ctrl)
+	if (!ctrl || !ctrl->configured)
 		return;
 
 	for (i = 0; i < RECOVERY_LED_PORTS; i++) {
-		recovery_led_set_pin(recovery_green_led_gpios[i], 0);
-		recovery_led_set_pin(recovery_yellow_led_gpios[i], 0);
+		recovery_led_set_pin(ctrl->green[i], 0);
+		recovery_led_set_pin(ctrl->yellow[i], 0);
 	}
 }
 
@@ -1631,6 +1634,24 @@ static void recovery_dhcp_server_stop(struct recovery_dhcp_server *srv)
 	memset(srv, 0, sizeof(*srv));
 }
 
+static int recovery_read_link_pins(const char *name, u8 *pins)
+{
+	struct ofnode_phandle_args args;
+	ofnode root = ofnode_path("/");
+	int i;
+
+	for (i = 0; i < RECOVERY_LED_PORTS; i++) {
+		if (ofnode_parse_phandle_with_args(root, name, "#gpio-cells",
+						  0, i, &args) ||
+		    args.args_count != 2 || args.args[0] >= 32 ||
+		    args.args[1] != GPIO_ACTIVE_LOW)
+			return -EINVAL;
+		pins[i] = args.args[0];
+	}
+
+	return 0;
+}
+
 static int recovery_led_init(struct recovery_led_ctrl *ctrl)
 {
 	ofnode mdio_node;
@@ -1638,18 +1659,27 @@ static int recovery_led_init(struct recovery_led_ctrl *ctrl)
 
 	memset(ctrl, 0, sizeof(*ctrl));
 
-	/* Make sure PHY LED mux is disabled so software can own the lines. */
-	recovery_clrsetbits_le32(RECOVERY_CHIP_SCU_BASE + RECOVERY_REG_GPIO_2ND_I2C_MODE,
-				 RECOVERY_GPIO_LAN0_LED0_MODE_MASK |
-				 RECOVERY_GPIO_LAN0_LED1_MODE_MASK |
-				 RECOVERY_GPIO_LAN1_LED0_MODE_MASK |
-				 RECOVERY_GPIO_LAN1_LED1_MODE_MASK, 0);
-
+	if (of_machine_is_compatible("gemtek,w1700k")) {
+		/* LAN3 and LAN4 use discrete active-low GPIOs on W1700K. */
+		if (recovery_read_link_pins("recovery-green-led-gpios", ctrl->green) ||
+		    recovery_read_link_pins("recovery-yellow-led-gpios", ctrl->yellow))
+			return -EINVAL;
+	} else {
+		memcpy(ctrl->green, recovery_green_led_gpios, sizeof(ctrl->green));
+		memcpy(ctrl->yellow, recovery_yellow_led_gpios, sizeof(ctrl->yellow));
+		/* Release the switch LED mux before using the XR1710G pins. */
+		recovery_clrsetbits_le32(RECOVERY_CHIP_SCU_BASE + RECOVERY_REG_GPIO_2ND_I2C_MODE,
+					 RECOVERY_GPIO_LAN0_LED0_MODE_MASK |
+					 RECOVERY_GPIO_LAN0_LED1_MODE_MASK |
+					 RECOVERY_GPIO_LAN1_LED0_MODE_MASK |
+					 RECOVERY_GPIO_LAN1_LED1_MODE_MASK, 0);
+	}
+	ctrl->configured = true;
 	for (i = 0; i < RECOVERY_LED_PORTS; i++) {
-		recovery_gpio_prepare_output(recovery_green_led_gpios[i]);
-		recovery_gpio_prepare_output(recovery_yellow_led_gpios[i]);
-		recovery_led_set_pin(recovery_green_led_gpios[i], 0);
-		recovery_led_set_pin(recovery_yellow_led_gpios[i], 0);
+		recovery_gpio_prepare_output(ctrl->green[i]);
+		recovery_gpio_prepare_output(ctrl->yellow[i]);
+		recovery_led_set_pin(ctrl->green[i], 0);
+		recovery_led_set_pin(ctrl->yellow[i], 0);
 	}
 
 	mdio_node = ofnode_path("/soc/switch@1fb58000/mdio");
@@ -1736,6 +1766,9 @@ static void recovery_led_poll(struct recovery_led_ctrl *ctrl)
 	bool poll_phys;
 	int i;
 
+	if (!ctrl->configured)
+		return;
+
 	now = get_timer(0);
 	if (ctrl->last_poll && now - ctrl->last_poll < RECOVERY_LED_POLL_MS)
 		return;
@@ -1771,9 +1804,9 @@ static void recovery_led_poll(struct recovery_led_ctrl *ctrl)
 		   ((now / RECOVERY_LED_BLINK_MS) & 1);
 
 	for (i = 0; i < RECOVERY_LED_PORTS; i++) {
-		recovery_led_set_pin(recovery_green_led_gpios[i],
+		recovery_led_set_pin(ctrl->green[i],
 				     ctrl->speed[i] == SPEED_1000 && blink_on);
-		recovery_led_set_pin(recovery_yellow_led_gpios[i],
+		recovery_led_set_pin(ctrl->yellow[i],
 				     (ctrl->speed[i] == SPEED_10 ||
 				      ctrl->speed[i] == SPEED_100) &&
 					     blink_on);
@@ -4261,7 +4294,8 @@ int run_http_recovery(void)
 		printf("Recovery status LEDs unavailable (%d), fallback to link LEDs\n",
 		       rc);
 	}
-	recovery_led_init(&leds);
+	if (recovery_led_init(&leds))
+		puts("Recovery link LEDs unavailable\n");
 	recovery_prepare_static_network();
 
 	rc = net_lwip_eth_start();

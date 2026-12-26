@@ -13,6 +13,8 @@
 
 新标准槽位带有 `dictxiong,slot-board`。更新后的 **uboot** 入口在擦写前检查机型。旧槽位可能不带标记，旧恢复页也可能只检查格式。请始终核对标签、文件名和校验值。W1700K 使用 [W1700K 专用槽位](flashing-xr1710g.md#w1700k)。
 
+W1700K 的机身状态灯表示恢复模式。两个 10G 口使用 RTL8261 的黄灯和绿灯，LAN3 和 LAN4 使用独立 GPIO。请以对端协商结果和恢复页实际响应确认连通性。
+
 ### 只读备份
 
 在页面的备份区选择具体 MTD 分区或 UBI 卷。请将备份和校验值存到设备之外，保留机型、版本和布局信息。备份可能含设备标识、校准数据和配置。恢复备份前，应根据机型和分区分别确认写回方式。
@@ -27,6 +29,8 @@
 A web UBI rebuild erases the old configuration and overlay. Use the running OpenWrt upgrader to preserve settings and check migration status in the firmware guide. The recovery page can write to the device and can provide DHCP, so keep the recovery network isolated.
 
 The updated **uboot** endpoint checks the `dictxiong,slot-board` property on new standard slots before erasing. Legacy packages may lack this property and older recovery pages may only check the format. Always verify the device, filename and checksum. See [W1700K installation](flashing-xr1710g.md#w1700k).
+
+The W1700K status lights indicate recovery mode. Its two 10G ports use RTL8261 LEDs, while LAN3 and LAN4 use separate GPIOs. Check the peer link and HTTP response to confirm connectivity.
 
 ### Read-only backups
 

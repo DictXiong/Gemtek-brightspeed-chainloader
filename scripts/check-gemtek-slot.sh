@@ -31,6 +31,17 @@ for vol in fit factory; do
 done
 grep -Fxq CONFIG_WDT_AIROHA=y "$build/.config"
 if [ "$board" = w1700k ]; then
+  test "$(fdtget "$dtb" / model)" = 'Gemtek W1700K'
+  for color in green yellow; do
+    read -r chip a low chip2 b low2 < <(fdtget -t u "$dtb" / "recovery-$color-led-gpios")
+    test "$chip $low $low2" = "$chip2 1 1"
+    test "$(fdtget -t u "$dtb" "/leds/led-lan1-$color" gpios)" = "$chip $a 1"
+    test "$(fdtget -t u "$dtb" "/leds/led-lan2-$color" gpios)" = "$chip $b 1"
+    case "$color" in
+      green) test "$a $b" = '9 27' ;;
+      yellow) test "$a $b" = '10 28' ;;
+    esac
+  done
   grep -Fxq CONFIG_XR1710G_REQUIRE_UBI_HEADER=y "$build/.config"
   grep -aFq 'no verified UBI header' "$build/u-boot.bin"
 else

@@ -5,4 +5,28 @@
 / {
 	model = "Gemtek W1700K";
 	compatible = "gemtek,w1700k", "airoha,an7581", "airoha,en7581";
+	recovery-green-led-gpios = <&en7581_pinctrl 9 GPIO_ACTIVE_LOW>,
+				   <&en7581_pinctrl 27 GPIO_ACTIVE_LOW>;
+	recovery-yellow-led-gpios = <&en7581_pinctrl 10 GPIO_ACTIVE_LOW>,
+				    <&en7581_pinctrl 28 GPIO_ACTIVE_LOW>;
+};
+
+&led_lan1_green {
+	function-enumerator = <3>;
+	gpios = <&en7581_pinctrl 9 GPIO_ACTIVE_LOW>;
+};
+
+&led_lan1_yellow {
+	function-enumerator = <3>;
+	gpios = <&en7581_pinctrl 10 GPIO_ACTIVE_LOW>;
+};
+
+&led_lan2_green {
+	function-enumerator = <4>;
+	gpios = <&en7581_pinctrl 27 GPIO_ACTIVE_LOW>;
+};
+
+&led_lan2_yellow {
+	function-enumerator = <4>;
+	gpios = <&en7581_pinctrl 28 GPIO_ACTIVE_LOW>;
 };

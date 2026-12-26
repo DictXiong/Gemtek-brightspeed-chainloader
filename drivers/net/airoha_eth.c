@@ -4321,6 +4321,42 @@ static int airoha_rtl8261_full_patch_one(struct airoha_eth *eth, int phy_addr)
 	return 0;
 }
 
+/*
+ * Match the W1700K Linux RTL8261 hardware LED triggers. LED2 (yellow)
+ * indicates 10/100 Mbps, LED3 (green) indicates 1/2.5/5 Gbps and activity.
+ * Both light at 10 Gbps. Leave LED0, LED1 and the SerDes setup alone.
+ */
+static int airoha_w1700k_phy_leds(struct airoha_eth *eth, int phy_addr)
+{
+	const u16 leds = BIT(2) | BIT(3);
+	const u16 speeds = GENMASK(2, 0) | GENMASK(6, 4);
+	const u16 lcr6 = 0xd040, lcr7 = 0xd044;
+	const struct {
+		u16 reg, mask, value;
+	} settings[] = {
+		{ 0xd036, speeds, BIT(0) | BIT(1) | BIT(4) },
+		{ 0xd038, speeds, BIT(2) | BIT(4) | BIT(5) | BIT(6) },
+		{ lcr6, leds, BIT(3) },
+		/* Enable both outputs, active high. */
+		{ lcr7, leds | (leds << 4), leds << 4 },
+	};
+	int i, ret;
+
+	for (i = 0; i < ARRAY_SIZE(settings); i++) {
+		ret = airoha_mdio_c45_read_non_ff(eth, phy_addr, RTL8261_MMD_VEND2,
+						  settings[i].reg);
+		if (ret < 0)
+			return ret;
+		ret = airoha_mdio_c45_write(eth, phy_addr, RTL8261_MMD_VEND2,
+					    settings[i].reg,
+					    (ret & ~settings[i].mask) | settings[i].value);
+		if (ret)
+			return ret;
+	}
+
+	return 0;
+}
+
 static void airoha_rtl8261_init_one(struct airoha_eth *eth, int phy_addr)
 {
 	u8 bit = airoha_rtl8261_init_bit(phy_addr);
@@ -4336,6 +4372,11 @@ static void airoha_rtl8261_init_one(struct airoha_eth *eth, int phy_addr)
 	}
 
 	eth->rtl8261_init_mask |= bit;
+	if (of_machine_is_compatible("gemtek,w1700k")) {
+		ret = airoha_w1700k_phy_leds(eth, phy_addr);
+		if (ret)
+			printf("rtl8261: phy%d LED setup failed: %d\n", phy_addr, ret);
+	}
 }
 
 static void airoha_rtl8261_minimal_init(struct airoha_eth *eth)
