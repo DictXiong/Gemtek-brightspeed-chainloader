@@ -4356,7 +4356,8 @@ static int airoha_rtl8261_full_patch_one(struct airoha_eth *eth, int phy_addr)
 #define RTL826X_LED_SPEEDS	(BIT(8) | BIT(7) | BIT(6) | BIT(4) | BIT(2) | BIT(0))
 #define RTL826X_LED_LINK	BIT(9)
 #define RTL826X_LED_ACTIVITY	(BIT(3) | BIT(2))
-#define RTL826X_LED_GREEN	3
+/* W1700K HW1.0 RTL8261N wiring, identified on PHY5 and PHY8. */
+#define RTL826X_LED_GREEN	4
 #define RTL826X_LED_AMBER	2
 
 static int phy_led_rc[2] = { -ENODEV, -ENODEV };
@@ -4392,7 +4393,8 @@ static int airoha_rtl8261_leds(struct airoha_eth *eth, int phy)
 		  RTL826X_LED_SPEEDS },
 		{ RTL826X_LED_CTRL(RTL826X_LED_GREEN),
 		  RTL826X_LED_LINK | RTL826X_LED_ACTIVITY, RTL826X_LED_LINK },
-		{ RTL826X_LED_SPEED(RTL826X_LED_AMBER), RTL826X_LED_SPEEDS, 0 },
+		{ RTL826X_LED_SPEED(RTL826X_LED_AMBER), RTL826X_LED_SPEEDS,
+		  RTL826X_LED_SPEEDS },
 		{ RTL826X_LED_CTRL(RTL826X_LED_AMBER),
 		  RTL826X_LED_LINK | RTL826X_LED_ACTIVITY, RTL826X_LED_ACTIVITY },
 	};
