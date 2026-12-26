@@ -328,16 +328,23 @@ struct recovery_target {
 	bool ubi_needs_format;
 };
 
+struct recovery_port_activity {
+	u32 bytes;
+	bool valid;
+	bool lit;
+};
+
 struct recovery_led_ctrl {
+	struct recovery_port_activity activity[RECOVERY_LED_PORTS];
 	u8 green[RECOVERY_LED_PORTS];
 	u8 yellow[RECOVERY_LED_PORTS];
 	bool configured;
 	struct udevice *mdio_dev;
 	ulong last_poll;
 	ulong last_phy_poll;
-	ulong last_mdio_error;
-	bool mdio_fault;
-	int speed[RECOVERY_LED_PORTS];
+	ulong last_mdio_error[RECOVERY_LED_PORTS];
+	bool mdio_fault[RECOVERY_LED_PORTS];
+	int link[RECOVERY_LED_PORTS];
 };
 
 struct recovery_gpio_pin {
@@ -1659,6 +1666,10 @@ static int recovery_led_init(struct recovery_led_ctrl *ctrl)
 
 	memset(ctrl, 0, sizeof(*ctrl));
 
+	/* Both W1701K jacks are PHY-driven. Leave the status GPIOs alone. */
+	if (of_machine_is_compatible("gemtek,w1701k"))
+		return 0;
+
 	if (of_machine_is_compatible("gemtek,w1700k")) {
 		/* LAN3 and LAN4 use discrete active-low GPIOs on W1700K. */
 		if (recovery_read_link_pins("recovery-green-led-gpios", ctrl->green) ||
@@ -1693,7 +1704,7 @@ static int recovery_led_init(struct recovery_led_ctrl *ctrl)
 	return 0;
 }
 
-static int recovery_led_phy_speed(struct recovery_led_ctrl *ctrl, int idx)
+static int recovery_led_phy_link(struct recovery_led_ctrl *ctrl, int idx)
 {
 	int bmcr, bmsr, stat1000, ctrl1000, lpa;
 
@@ -1710,8 +1721,10 @@ static int recovery_led_phy_speed(struct recovery_led_ctrl *ctrl, int idx)
 	if (bmsr < 0)
 		return bmsr;
 
-	if (!(bmsr & BMSR_LSTATUS))
+	if (bmsr == 0xffff || !(bmsr & BMSR_LSTATUS))
 		return 0;
+	if (IS_ENABLED(CONFIG_BOARD_XR1710G))
+		return 1; /* Any carrier lights green, independent of speed. */
 
 	bmcr = dm_mdio_read(ctrl->mdio_dev, recovery_led_phy_addrs[idx],
 			    MDIO_DEVAD_NONE, MII_BMCR);
@@ -1757,7 +1770,20 @@ static int recovery_led_phy_speed(struct recovery_led_ctrl *ctrl, int idx)
 	return SPEED_10;
 }
 
-static void recovery_led_poll(struct recovery_led_ctrl *ctrl)
+/*
+ * A short burst lights amber for one tick. Continuous traffic alternates
+ * ticks. Discard the baseline at link loss so reconnection cannot flash it.
+ */
+static bool recovery_port_blink(struct recovery_port_activity *port, bool valid,
+				u32 bytes)
+{
+	port->lit = valid && port->valid && bytes != port->bytes && !port->lit;
+	port->valid = valid;
+	port->bytes = bytes;
+	return port->lit;
+}
+
+static void recovery_led_poll(struct recovery_led_ctrl *ctrl, struct udevice *dev)
 {
 	ulong activity_ms;
 	ulong now;
@@ -1776,28 +1802,37 @@ static void recovery_led_poll(struct recovery_led_ctrl *ctrl)
 	ctrl->last_poll = now;
 	poll_phys = !ctrl->last_phy_poll ||
 		    now - ctrl->last_phy_poll >= RECOVERY_LED_PHY_POLL_MS;
-	if (ctrl->mdio_fault &&
-	    get_timer(ctrl->last_mdio_error) < RECOVERY_LED_MDIO_BACKOFF_MS)
-		poll_phys = false;
 
 	if (poll_phys) {
 		ctrl->last_phy_poll = now;
 		for (i = 0; i < RECOVERY_LED_PORTS; i++) {
-			int speed = recovery_led_phy_speed(ctrl, i);
+			int link;
 
-			if (speed < 0) {
-				ctrl->last_mdio_error = now;
-				ctrl->mdio_fault = true;
-				break;
-			}
-
-			ctrl->speed[i] = speed;
+			if (ctrl->mdio_fault[i] &&
+			    now - ctrl->last_mdio_error[i] < RECOVERY_LED_MDIO_BACKOFF_MS)
+				continue;
+			link = recovery_led_phy_link(ctrl, i);
+			ctrl->mdio_fault[i] = link < 0;
+			if (link < 0)
+				ctrl->last_mdio_error[i] = now;
+			ctrl->link[i] = link < 0 ? 0 : link;
 		}
-
-		if (i == RECOVERY_LED_PORTS)
-			ctrl->mdio_fault = false;
 	}
 
+	if (IS_ENABLED(CONFIG_BOARD_XR1710G)) {
+		for (i = 0; i < RECOVERY_LED_PORTS; i++) {
+			u32 bytes = 0;
+			bool valid = ctrl->link[i] &&
+				airoha_recovery_lan_bytes(dev, i + 1, &bytes);
+
+			recovery_led_set_pin(ctrl->green[i], ctrl->link[i]);
+			recovery_led_set_pin(ctrl->yellow[i],
+					     recovery_port_blink(&ctrl->activity[i], valid, bytes));
+		}
+		return;
+	}
+
+	/* Keep the original speed colours on XG2010G. */
 	activity_ms = airoha_recovery_get_lan_activity_ms();
 	activity = activity_ms && now - activity_ms <= RECOVERY_LED_ACTIVITY_MS;
 	blink_on = !activity ||
@@ -1805,10 +1840,10 @@ static void recovery_led_poll(struct recovery_led_ctrl *ctrl)
 
 	for (i = 0; i < RECOVERY_LED_PORTS; i++) {
 		recovery_led_set_pin(ctrl->green[i],
-				     ctrl->speed[i] == SPEED_1000 && blink_on);
+				     ctrl->link[i] == SPEED_1000 && blink_on);
 		recovery_led_set_pin(ctrl->yellow[i],
-				     (ctrl->speed[i] == SPEED_10 ||
-				      ctrl->speed[i] == SPEED_100) &&
+				     (ctrl->link[i] == SPEED_10 ||
+				      ctrl->link[i] == SPEED_100) &&
 					     blink_on);
 	}
 }
@@ -4362,7 +4397,7 @@ int run_http_recovery(void)
 		net_lwip_rx(udev, netif);
 		if (use_status_leds)
 			recovery_status_led_poll(&status_leds);
-		recovery_led_poll(&leds);
+		recovery_led_poll(&leds, udev);
 		if (flash_request) {
 			flash_request = 0;
 			printf("Upload done, flashing...\n");

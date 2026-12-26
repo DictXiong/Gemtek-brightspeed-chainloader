@@ -894,6 +894,53 @@ static int air_leds_init(struct phy_device *phydev, int num, u16 dur, int mode)
 	return 0;
 }
 
+/*
+ * W1701K LED0 is green (link), LED1 is amber (activity). The right PHY
+ * is already running when U-Boot takes over. Neither reset the MDIO bus
+ * nor restart the PHY firmware just to change the two LED triggers.
+ */
+int airoha_en8811h_recovery_leds(struct mii_dev *bus, int addr)
+{
+	struct phy_device *phy;
+	u32 id;
+	int i, ret;
+
+	if (!bus || addr < 0 || addr >= PHY_MAX_ADDR)
+		return -EINVAL;
+	ret = get_phy_id(bus, addr, MDIO_DEVAD_NONE, &id);
+	if (ret)
+		return ret;
+	if (id != EN8811H_PHY_ID)
+		return -ENODEV;
+
+	phy = bus->phymap[addr];
+	if (!phy)
+		phy = phy_device_create(bus, addr, id, false);
+	if (!phy || !phy->drv || phy->drv->uid != EN8811H_PHY_ID || !phy->priv)
+		return -ENODEV;
+
+	ret = phy_set_bits_mmd(phy, MDIO_MMD_VEND2, AIR_PHY_LED_BCR,
+			       AIR_PHY_LED_BCR_EXT_CTRL | AIR_PHY_LED_BCR_CLK_EN);
+	if (ret < 0)
+		return ret;
+
+	for (i = 0; i < 2; i++) {
+		unsigned long rules = i ? BIT(AIR_TRIGGER_NETDEV_RX) |
+					  BIT(AIR_TRIGGER_NETDEV_TX) :
+					  BIT(AIR_TRIGGER_NETDEV_LINK);
+
+		ret = air_led_hw_control_set(phy, i, rules);
+		if (ret < 0)
+			return ret;
+		/* Keep the board's existing output polarity. */
+		ret = phy_set_bits_mmd(phy, MDIO_MMD_VEND2, AIR_PHY_LED_ON(i),
+				       AIR_PHY_LED_ON_ENABLE);
+		if (ret < 0)
+			return ret;
+	}
+	return 0;
+}
+
 static int en8811h_config_serdes_polarity(struct phy_device *phydev)
 {
 	ofnode node = phy_get_ofnode(phydev);

@@ -127,6 +127,7 @@
 #define WAN_PCS_XFI_ANA_BASE 0x1fa8a000
 #define WAN_PCS_XFI_PMA_BASE 0x1fa8b000
 
+#define W1701K_RIGHT_PHY_ADDR 14
 #define W1701K_LEFT_PHY_ADDR 15
 /* Keep in sync with chainloader/build-chainloader-fit.sh. */
 #define W1701K_PHY_FIRMWARE_OFFSET 0xf0000
@@ -305,6 +306,11 @@
 #define SWITCH_PHY_PRE_EN BIT(15)
 #define SWITCH_PHY_END_ADDR GENMASK(12, 8)
 #define SWITCH_PHY_ST_ADDR GENMASK(4, 0)
+#define SWITCH_MIB_TX_BYTES(p) (0x4048 + (p) * 0x100)
+#define SWITCH_MIB_RX_BYTES(p) (0x40a8 + (p) * 0x100)
+#define SWITCH_MIB_CCR 0x4fe0
+#define SWITCH_MIB_ENABLE BIT(31)
+#define SWITCH_COUNT_GOOD_OCTETS (BIT(7) | BIT(5))
 #define SWITCH_CPORT_SPTAG_CFG 0x7c10
 #define SWITCH_SW2FE_STAG_EN BIT(1)
 #define SWITCH_FE2SW_STAG_EN BIT(0)
@@ -1674,6 +1680,24 @@ static void airoha_hsgmii_pcs_init(struct airoha_ext_pcs *pcs)
 #define airoha_switch_rr(eth, offset) airoha_rr((eth)->switch_regs, (offset))
 #define airoha_switch_rmw(eth, offset, mask, val) \
 	airoha_rmw((eth)->switch_regs, (offset), (mask), (val))
+
+/* The two switch jacks share GDM1. Sample each port before aggregation. */
+bool airoha_recovery_lan_bytes(struct udevice *dev, unsigned int port, u32 *bytes)
+{
+	struct airoha_eth *eth;
+
+	if (!dev || dev->driver != DM_DRIVER_GET(airoha_eth) ||
+	    (port != 1 && port != 2))
+		return false;
+	eth = dev_get_priv(dev);
+	if (!eth || !eth->switch_regs || eth->gdm4_hsgmii)
+		return false;
+
+	/* Only equality across 100 ms matters. Low words wrap modulo 2^32. */
+	*bytes = airoha_switch_rr(eth, SWITCH_MIB_TX_BYTES(port)) +
+		 airoha_switch_rr(eth, SWITCH_MIB_RX_BYTES(port));
+	return true;
+}
 
 static void airoha_switch_fdb_flush(struct airoha_eth *eth)
 {
@@ -4323,39 +4347,55 @@ static int airoha_rtl8261_full_patch_one(struct airoha_eth *eth, int phy_addr)
 
 /*
  * RTL8261N/BE (0x001ccaf3) has six parallel LED outputs in VEND1.
- * These are not the RTL8261CE VEND2 LCR registers. Use link/activity
- * indication regardless of which outputs reach the jack on each revision.
+ * Only program the wired outputs. Preserve unrelated bits and replace
+ * stale link or activity triggers from the previous boot.
  * Register layout: hurrian/openwrt-w1700k, 274fa5f99f02 (RTL826x LEDs).
  */
 #define RTL826X_LED_SPEED(n)	(21 + 2 * (n))
 #define RTL826X_LED_CTRL(n)	(22 + 2 * (n))
-#define RTL826X_LED_LINK	(BIT(8) | BIT(7) | BIT(6) | BIT(4) | BIT(2) | BIT(0))
-#define RTL826X_LED_FLAGS	(BIT(9) | BIT(3) | BIT(2)) /* link, TX and RX */
+#define RTL826X_LED_SPEEDS	(BIT(8) | BIT(7) | BIT(6) | BIT(4) | BIT(2) | BIT(0))
+#define RTL826X_LED_LINK	BIT(9)
+#define RTL826X_LED_ACTIVITY	(BIT(3) | BIT(2))
+#define RTL826X_LED_GREEN	3
+#define RTL826X_LED_AMBER	2
 
-static int w1700k_led_rc[2] = { -ENODEV, -ENODEV };
+static int phy_led_rc[2] = { -ENODEV, -ENODEV };
 
-static int airoha_w1700k_led_set(struct airoha_eth *eth, int phy, u16 reg, u16 bits)
+static int airoha_rtl8261_led_set(struct airoha_eth *eth, int phy, u16 reg,
+				  u16 mask, u16 bits)
 {
 	int val, ret;
 
 	val = airoha_mdio_c45_read_non_ff(eth, phy, RTL8261_MMD_VEND1, reg);
 	if (val < 0)
 		return val;
-	if ((val & bits) == bits)
+	if ((val & mask) == bits)
 		return 0;
 
-	ret = airoha_mdio_c45_write(eth, phy, RTL8261_MMD_VEND1, reg, val | bits);
+	ret = airoha_mdio_c45_write(eth, phy, RTL8261_MMD_VEND1, reg,
+				    (val & ~mask) | bits);
 	if (ret)
 		return ret;
 	val = airoha_mdio_c45_read_non_ff(eth, phy, RTL8261_MMD_VEND1, reg);
 	if (val < 0)
 		return val;
 
-	return (val & bits) == bits ? 0 : -EIO;
+	return (val & mask) == bits ? 0 : -EIO;
 }
 
-static int airoha_w1700k_phy_leds(struct airoha_eth *eth, int phy)
+static int airoha_rtl8261_leds(struct airoha_eth *eth, int phy)
 {
+	const struct {
+		u16 reg, mask, bits;
+	} settings[] = {
+		{ RTL826X_LED_SPEED(RTL826X_LED_GREEN), RTL826X_LED_SPEEDS,
+		  RTL826X_LED_SPEEDS },
+		{ RTL826X_LED_CTRL(RTL826X_LED_GREEN),
+		  RTL826X_LED_LINK | RTL826X_LED_ACTIVITY, RTL826X_LED_LINK },
+		{ RTL826X_LED_SPEED(RTL826X_LED_AMBER), RTL826X_LED_SPEEDS, 0 },
+		{ RTL826X_LED_CTRL(RTL826X_LED_AMBER),
+		  RTL826X_LED_LINK | RTL826X_LED_ACTIVITY, RTL826X_LED_ACTIVITY },
+	};
 	int id1, id2, i, ret;
 
 	/* Use the package ID if this PHY does not report a PMA device ID. */
@@ -4369,11 +4409,9 @@ static int airoha_w1700k_phy_leds(struct airoha_eth *eth, int phy)
 	    airoha_mdio_c45_read_non_ff(eth, phy, RTL8261_MMD_VEND1, 0x103) != 0x8261)
 		return -ENODEV;
 
-	for (i = 0; i < 6; i++) {
-		ret = airoha_w1700k_led_set(eth, phy, RTL826X_LED_SPEED(i), RTL826X_LED_LINK);
-		if (ret)
-			return ret;
-		ret = airoha_w1700k_led_set(eth, phy, RTL826X_LED_CTRL(i), RTL826X_LED_FLAGS);
+	for (i = 0; i < ARRAY_SIZE(settings); i++) {
+		ret = airoha_rtl8261_led_set(eth, phy, settings[i].reg,
+					     settings[i].mask, settings[i].bits);
 		if (ret)
 			return ret;
 	}
@@ -4395,9 +4433,9 @@ static void airoha_rtl8261_init_one(struct airoha_eth *eth, int phy_addr)
 	}
 
 	eth->rtl8261_init_mask |= bit;
-	if (of_machine_is_compatible("gemtek,w1700k")) {
-		ret = airoha_w1700k_phy_leds(eth, phy_addr);
-		w1700k_led_rc[phy_addr == RTL8261_PHY8_ADDR] = ret;
+	if (IS_ENABLED(CONFIG_BOARD_XR1710G)) {
+		ret = airoha_rtl8261_leds(eth, phy_addr);
+		phy_led_rc[phy_addr == RTL8261_PHY8_ADDR] = ret;
 		if (ret)
 			printf("rtl8261: phy%d LED setup failed: %d\n", phy_addr, ret);
 	}
@@ -6143,7 +6181,7 @@ static void airoha_recovery_xpon_reset(struct regmap *map)
 
 int airoha_recovery_xpon_json(char *buf, size_t size)
 {
-	int len;
+	int len, n;
 
 	if (!wan_xpon.ran)
 		len = snprintf(buf, size, ",\"wan_xpon\":null");
@@ -6156,16 +6194,13 @@ int airoha_recovery_xpon_json(char *buf, size_t size)
 			wan_xpon.rc[1], wan_xpon.rc[2], wan_xpon.rc[3]);
 	if (len < 0 || (size_t)len >= size)
 		return len;
-	if (of_machine_is_compatible("gemtek,w1700k")) {
-		int n = snprintf(buf + len, size - len, ",\"phy_led_rc\":[%d,%d]",
-				 w1700k_led_rc[0], w1700k_led_rc[1]);
-
-		if (n < 0)
-			return n;
-		len += n;
-		if ((size_t)len >= size)
-			return len;
-	}
+	n = snprintf(buf + len, size - len, ",\"phy_led_rc\":[%d,%d]",
+		     phy_led_rc[0], phy_led_rc[1]);
+	if (n < 0)
+		return n;
+	len += n;
+	if ((size_t)len >= size)
+		return len;
 	if (!wan_impedance.sampled)
 		return len + snprintf(buf + len, size - len, ",\"wan_impedance\":null");
 	return len + snprintf(buf + len, size - len,
@@ -6318,6 +6353,10 @@ static void airoha_switch_recovery_runtime_init(struct airoha_eth *eth)
 	airoha_switch_wr(eth, SWITCH_CPORT_SPTAG_CFG,
 			 SWITCH_SW2FE_STAG_EN | SWITCH_FE2SW_STAG_EN);
 
+	/* Start the port counters without flushing any accumulated stats. */
+	if (IS_ENABLED(CONFIG_BOARD_XR1710G) && !eth->gdm4_hsgmii)
+		airoha_switch_rmw(eth, SWITCH_MIB_CCR, 0,
+				  SWITCH_MIB_ENABLE | SWITCH_COUNT_GOOD_OCTETS);
 	airoha_switch_recovery_program_ports(eth, true);
 	airoha_switch_fdb_flush(eth);
 }
@@ -6626,6 +6665,24 @@ out:
 	return ret;
 }
 
+static void airoha_w1701k_port_leds(struct airoha_eth *eth)
+{
+	struct mdio_perdev_priv *mdio;
+
+	if (!IS_ENABLED(CONFIG_PHY_AIROHA_EN8811) || !eth->switch_mdio_dev)
+		return;
+
+	mdio = dev_get_uclass_priv(eth->switch_mdio_dev);
+	phy_led_rc[0] = airoha_en8811h_recovery_leds(mdio->mii_bus,
+						  W1701K_RIGHT_PHY_ADDR);
+	phy_led_rc[1] = eth->wan_pcs.ready ?
+		airoha_en8811h_recovery_leds(mdio->mii_bus, W1701K_LEFT_PHY_ADDR) :
+		-ENODEV;
+	if (phy_led_rc[0] || phy_led_rc[1])
+		printf("W1701K LED setup: right %d, left %d\n",
+		       phy_led_rc[0], phy_led_rc[1]);
+}
+
 static int airoha_eth_init(struct udevice *dev)
 {
 	struct airoha_eth *eth = dev_get_priv(dev);
@@ -6695,6 +6752,7 @@ static int airoha_eth_init(struct udevice *dev)
 
 	if (eth->gdm4_hsgmii) {
 		airoha_hsgmii_pcs_init(&eth->pcs);
+		airoha_w1701k_port_leds(eth);
 		return 0;
 	}
 
@@ -6786,7 +6844,7 @@ static int airoha_eth_send_on_fport(struct udevice *dev, void *packet,
 		eth->last_tx_ethertype =
 			((u16)eth_hdr[12] << 8) | eth_hdr[13];
 	}
-	if (fport == 1)
+	if (!IS_ENABLED(CONFIG_BOARD_XR1710G) && fport == 1)
 		airoha_recovery_note_lan_activity();
 	arht_eth_write_hwaddr(dev);
 	airoha_gdm4_update_cpu_path(eth);
@@ -7085,7 +7143,7 @@ static int airoha_eth_recv_qdma(struct airoha_eth *eth, struct airoha_qdma *qdma
 	eth->last_rx_fport = airoha_rx_sport_to_recovery_fport(eth, sport);
 	if (!eth->last_rx_fport)
 		airoha_pick_tx_fport(eth);
-	else if (eth->last_rx_fport == 1)
+	else if (!IS_ENABLED(CONFIG_BOARD_XR1710G) && eth->last_rx_fport == 1)
 		airoha_recovery_note_lan_activity();
 	airoha_gdm4_update_cpu_path(eth);
 

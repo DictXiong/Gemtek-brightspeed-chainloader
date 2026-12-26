@@ -5,14 +5,15 @@
 / {
 	model = "Gemtek W1701K";
 	compatible = "gemtek,w1701k", "airoha,an7581", "airoha,en7581";
-	recovery-green-led-gpios = <&en7581_pinctrl 17 GPIO_ACTIVE_LOW>;
-	recovery-yellow-led-gpios = <&en7581_pinctrl 20 GPIO_ACTIVE_LOW>;
+	/delete-property/ recovery-green-led-gpios;
+	/delete-property/ recovery-yellow-led-gpios;
 };
 
 &{/leds} {
 	/delete-node/ led-lan1-green;
 	/delete-node/ led-lan1-yellow;
 	/delete-node/ led-lan2-green;
+	/delete-node/ led-lan2-yellow;
 };
 
 &eth {
